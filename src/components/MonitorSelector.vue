@@ -106,14 +106,24 @@ const refreshMonitors = async () => {
   }
 }
 
+let opening = false
 const selectMonitor = async (m) => {
-  await invoke('open_test_window', {
-    monitorId: m.id,
-    x: m.x,
-    y: m.y,
-    width: m.width,
-    height: m.height,
-  })
+  if (opening) return  // a double click must not create the same window twice
+  opening = true
+  try {
+    await invoke('open_test_window', {
+      monitorId: m.id,
+      x: m.x,
+      y: m.y,
+      width: m.width,
+      height: m.height,
+    })
+  } catch (e) {
+    console.error(e)
+    alert(`${t.value.openFailed}\n${e}`)
+  } finally {
+    opening = false
+  }
 }
 
 const closeApp = async () => {

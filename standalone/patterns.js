@@ -3,7 +3,8 @@
 
 const canvas = document.getElementById('canvas');
 const ctx = canvas.getContext('2d');
-let animationId = null;
+let timerId = null;
+let frameId = null;
 
 // Initialize canvas size
 function initCanvas() {
@@ -18,11 +19,18 @@ function clearCanvas() {
 
 // Stop any running animation
 function stopAnimation() {
-  if (animationId) {
-    cancelAnimationFrame(animationId);
-    clearTimeout(animationId);
-    animationId = null;
-  }
+  clearTimeout(timerId);
+  cancelAnimationFrame(frameId);
+  timerId = null;
+  frameId = null;
+}
+
+// Run the next animation step after `delay` ms, on a display frame.
+// Both ids are kept so stopAnimation() also cancels a frame whose timer already fired.
+function scheduleNext(step, delay) {
+  timerId = setTimeout(() => {
+    frameId = requestAnimationFrame(step);
+  }, delay);
 }
 
 // Toggle controls visibility
@@ -200,9 +208,7 @@ function animateGrayWave() {
       direction *= -1;
     }
     
-    animationId = setTimeout(() => {
-      requestAnimationFrame(animate);
-    }, 250);
+    scheduleNext(animate, 250);
   }
   
   animate();
@@ -326,9 +332,7 @@ function animateCube() {
     if (x + size >= canvas.width || x <= 0) dx *= -1;
     if (y + size >= canvas.height || y <= 0) dy *= -1;
     
-    animationId = setTimeout(() => {
-      requestAnimationFrame(animate);
-    }, 16);
+    scheduleNext(animate, 16);
   }
   
   animate();
@@ -357,9 +361,7 @@ function animateCircle() {
       if (radius <= 50) growing = true;
     }
     
-    animationId = setTimeout(() => {
-      requestAnimationFrame(animate);
-    }, 250);
+    scheduleNext(animate, 250);
   }
   
   animate();
@@ -374,9 +376,7 @@ function animateBlink() {
     
     isWhite = !isWhite;
     
-    animationId = setTimeout(() => {
-      requestAnimationFrame(animate);
-    }, 250);
+    scheduleNext(animate, 250);
   }
   
   animate();
@@ -404,9 +404,7 @@ function animateInterval() {
       }
     }
     
-    animationId = setTimeout(() => {
-      requestAnimationFrame(animate);
-    }, 250);
+    scheduleNext(animate, 250);
   }
   
   animate();

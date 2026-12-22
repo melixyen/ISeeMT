@@ -24,9 +24,8 @@
 | `src-tauri/src/monitor.rs` | 只有 Win32 實作，其他平台回傳寫死 1920×1080 | Linux/macOS/行動 |
 | `src-tauri/src/main.rs` | 只有 `fn main()`，沒有 `lib.rs` 與 `#[tauri::mobile_entry_point]` | iOS/Android 無法編譯 |
 | `open_test_window` | 依賴「開新視窗 + 指定座標 + fullscreen」；行動平台只有單一視窗 | iOS/Android |
-| `open_test_window` | Win32 回傳實體像素，但 `WebviewWindowBuilder::position/inner_size` 吃邏輯像素 | Windows（縮放≠100%）、macOS Retina |
 | `MonitorSelector.vue`、`TestPatternDisplay.vue` | 各自複製一份 `invoke` 包裝，直接呼叫 command 名稱 | 全部（難以替換成 Web/行動實作） |
-| `TestPatternDisplay.vue` | 約 1000 行，UI、狀態、繪圖混在一起；canvas 未乘 `devicePixelRatio` | 高 DPI（macOS/行動）1px 線不準 |
+| `TestPatternDisplay.vue` | 約 1000 行，UI、狀態、繪圖混在一起 | 全部（難以共用） |
 | 鍵盤操作 | `Esc`、`+`、`-`、右鍵 | 行動裝置沒有鍵盤／右鍵 |
 | `MonitorSelector.vue` | 固定寬度 784px、字型 `MS Sans Serif` | 手機版面、Linux/macOS 字型 |
 | `vite.config.js` | 用 Tauri v1 的 `TAURI_DEBUG`；未設定 `TAURI_DEV_HOST` | 行動裝置 dev 模式連不到 dev server |
@@ -413,9 +412,9 @@ pub fn get_monitors_command(app: tauri::AppHandle) -> Result<Vec<MonitorInfo>, S
 ### 5.3 Windows 實作搬遷規則
 
 1. 把 `monitor.rs` 中 `#[cfg(target_os = "windows")] get_monitors()` **原封不動**搬到 `platform/windows.rs` 的 `WindowsPlatform::monitors`。
-2. `open_test_window` 內「記錄狀態 → 關閉同名視窗 → `WebviewWindowBuilder` 建窗」的程式碼搬到 `WindowsPlatform::open_test_surface`，第一階段**不改任何參數**。
-3. 未使用的 `position_window_on_monitor()` 刪除或移入 `desktop_common.rs`。
-4. 實體／邏輯像素的修正（以 `scale_factor` 換算，或先隱藏建窗再 `set_position(PhysicalPosition)`）列為獨立的後續任務，並單獨做 Windows 多螢幕、混合縮放的回歸測試。
+2. `open_test_window` 內「切換到既有視窗，或記錄狀態 → `WebviewWindowBuilder` 建立隱藏視窗 → `show_window_on_monitor()`」的程式碼搬到 `WindowsPlatform::open_test_surface`，第一階段**不改任何參數**。
+3. `show_window_on_monitor()` 移入 `desktop_common.rs`。
+4. 實體／邏輯像素已在 `show_window_on_monitor()` 修正（先隱藏建窗，再以 `PhysicalPosition` 定位），仍需在 Windows 多螢幕、混合縮放環境做回歸測試。
 
 ### 5.4 MonitorInfo 擴充（向後相容）
 
@@ -636,7 +635,7 @@ jobs:
 - [ ] `npm run tauri:build` 成功，產出 `src-tauri/target/release/ISeeMT.exe`，檔名大小寫正確。
 - [ ] 啟動後沒有多餘的主控台視窗。
 - [ ] 單螢幕、雙螢幕（含左右、上下、負座標排列）列舉結果與改造前相同（順序、名稱 `\\.\DISPLAYn`、座標）。
-- [ ] 點選每台螢幕都在正確螢幕開出無邊框全螢幕視窗；重複點選同一台會先關閉舊視窗。
+- [ ] 點選每台螢幕都在正確螢幕開出無邊框全螢幕視窗；重複點選同一台會切換到既有視窗。
 - [ ] 所有靜態／動態圖案與改造前截圖逐一比對無差異（縮放 100%）。
 - [ ] `Esc` 關閉測試視窗、右鍵顯示面板、左鍵隱藏面板、`+`/`-` 調整灰階正常。
 - [ ] 「關閉程式」按鈕結束整個程式。

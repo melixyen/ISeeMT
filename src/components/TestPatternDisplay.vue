@@ -8,10 +8,12 @@
     <canvas ref="canvas" class="picture1"></canvas>
 
     <!-- Frame2: control panel, shown on right-click, hidden on left-click -->
-    <div v-if="showPanel" class="frame2" @click.stop>
+    <div v-if="showPanel" class="frame2" @click.stop @change="normalizeInputs">
       <div class="frame2-caption">
-        <span class="label1" @click="hideLabel1">{{ label1Text }}</span>
-        &nbsp;&nbsp;{{ t.setColorOrAuto }}
+        <span v-if="label1Visible && monitor" class="label1" @click="label1Visible = false">
+          {{ t.monitor }} {{ monitor.id + 1 }} ({{ monitor.width }}×{{ monitor.height }})
+        </span>
+        {{ t.setColorOrAuto }}
       </div>
 
       <!-- Row 1: Color1 (R:G:B) / Gray -->
@@ -216,7 +218,7 @@ const invoke = async (cmd, args) => {
 }
 
 const props = defineProps({
-  monitor: { type: Object, required: true },
+  monitor: { type: Object, default: null },
   lang: { type: String, default: 'en' }
 })
 const emit = defineEmits(['close'])
@@ -226,8 +228,7 @@ const t = useI18n(computed(() => props.lang))
 const canvas = ref(null)
 let ctx = null
 const showPanel = ref(true)
-const label1Text = ref('')
-const label1Visible = ref(false)
+const label1Visible = ref(true)
 
 // Color / gray settings
 const colorMode = ref('rgb')  // 'rgb' | 'auto'
@@ -267,6 +268,16 @@ let animHandle = null
 let timeAdd = 0
 
 // ── helpers ───────────────────────────────────────────────────────────────
+// The canvas is sized in physical pixels, so all drawing units are physical pixels.
+// Text is multiplied by dpr() to keep its normal reading size.
+const dpr = () => window.devicePixelRatio || 1
+
+// Resizing a canvas clears it: remember how to redraw what is on screen.
+// `draw` must capture its parameters instead of reading refs, because the panel
+// inputs may have changed since the pattern was shown.
+let lastDraw = null
+const paint = (draw) => { lastDraw = draw; draw() }
+
 const W = () => canvas.value.width
 const H = () => canvas.value.height
 
@@ -295,14 +306,12 @@ const stopAnim = () => {
 
 // Draw the 4-line grid (9-point cross) matching Line9a in VB2005
 const drawLine9a = (r, g, b) => {
-  ctx.strokeStyle = `rgb(${r},${g},${b})`
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  ctx.moveTo(0, H() / 3);       ctx.lineTo(W(), H() / 3)
-  ctx.moveTo(0, 2 * H() / 3);   ctx.lineTo(W(), 2 * H() / 3)
-  ctx.moveTo(W() / 3, 0);       ctx.lineTo(W() / 3, H())
-  ctx.moveTo(2 * W() / 3, 0);   ctx.lineTo(2 * W() / 3, H())
-  ctx.stroke()
+  // fillRect on whole pixels: stroke() at integer coordinates blurs over 2 pixels
+  const w = W(), h = H()
+  for (let i = 1; i <= 2; i++) {
+    fillRect(0, Math.floor(i * h / 3), w, 1, r, g, b)
+    fillRect(Math.floor(i * w / 3), 0, 1, h, r, g, b)
+  }
 }
 
 // GTable: matches VB2005 GTable function exactly
@@ -346,7 +355,7 @@ const drawLevelStack = (SColor, EColor, CStep, wordColorA) => {
   for (let i = SColor; loop(i); i += CStep) {
     fillRect(MaW, MaH, MbW - MaW, MbH - MaH, i, i, i)
     ctx.fillStyle = `rgb(${wcR},${wcG},${wcB})`
-    ctx.fillText(String(Vx1), MaW + 2, MaH + BHeight + 12)
+    ctx.fillText(String(Vx1), MaW + 2, MaH + BHeight + 12 * dpr())
     MaW += BWidth; MbW -= BWidth
     MaH += BHeight; MbH -= BHeight
     Vx1++
@@ -384,27 +393,47 @@ const drawUniformity = (ccUniR, ccUniG, ccUniB, ccBkR, ccBkG, ccBkB) => {
 
 const hidePanel = () => { showPanel.value = false }
 
+// Cleared number inputs hold '' and typed values ignore min/max
+const clampNum = (v, min, max) =>
+  Number.isFinite(v) ? Math.min(max, Math.max(min, Math.round(v))) : min
+
+// Runs on "change", which fires before the click on any panel button
+const normalizeInputs = () => {
+  const c = rgb.value
+  for (const k of ['r', 'g', 'b']) c[k] = clampNum(c[k], 0, 255)
+  for (const [field, min, max] of [
+    [grayVal, 0, 255], [pushLevel, 1, 255],
+    [autoStep, 1, 255], [autoTimerMult, 1, 99],
+    [cubeX, 1, 20], [cubeY, 1, 20],
+    [textBK, 0, 255], [textFont, 0, 255],
+  ]) field.value = clampNum(field.value, min, max)
+}
+
 const syncGrayToRgb = () => {
-  const v = Math.max(0, Math.min(255, grayVal.value))
-  rgb.value.r = v; rgb.value.g = v; rgb.value.b = v
+  const v = clampNum(grayVal.value, 0, 255)
+  rgb.value = { r: v, g: v, b: v }
 }
 
-const incGray = () => {
-  grayVal.value = Math.min(255, grayVal.value + pushLevel.value)
-  syncGrayToRgb()
+// Gray moves all channels together. For a color only the non-zero channels move,
+// and never down to 0, so stepping a pure red keeps it pure red.
+const stepColor = (delta) => {
+  const { r, g, b } = rgb.value
+  if (r === g && g === b) {
+    grayVal.value = clampNum(r + delta, 0, 255)
+    syncGrayToRgb()
+  } else {
+    const step = (v) => (v === 0 ? 0 : clampNum(v + delta, 1, 255))
+    rgb.value = { r: step(r), g: step(g), b: step(b) }
+  }
 }
-const decGray = () => {
-  grayVal.value = Math.max(0, grayVal.value - pushLevel.value)
-  syncGrayToRgb()
-}
-
-const hideLabel1 = () => { label1Visible.value = false; label1Text.value = '' }
+const incGray = () => stepColor(pushLevel.value)
+const decGray = () => stepColor(-pushLevel.value)
 
 const showSetting = () => {
   stopAnim()
   if (colorMode.value === 'rgb') {
     const { r, g, b } = rgb.value
-    fillScreen(r, g, b)
+    paint(() => fillScreen(r, g, b))
   } else {
     // Auto Color Show: cycle from 0 to 255
     let i = 0
@@ -416,7 +445,7 @@ const showSetting = () => {
       else if (autoChannel.value === 'Red') r = i
       else if (autoChannel.value === 'Green') g = i
       else if (autoChannel.value === 'Blue') b = i
-      fillScreen(r, g, b)
+      paint(() => fillScreen(r, g, b))
       if (i < 255) {
         i = Math.min(255, i + step)
         animHandle = setTimeout(run, delay)
@@ -429,10 +458,11 @@ const showSetting = () => {
 
 const quickBack = (r, g, b) => {
   stopAnim()
-  fillScreen(r, g, b)
-  if (withGridLines.value) {
-    drawLine9a(255 - r, 255 - g, 255 - b)
-  }
+  const grid = withGridLines.value
+  paint(() => {
+    fillScreen(r, g, b)
+    if (grid) drawLine9a(255 - r, 255 - g, 255 - b)
+  })
   hidePanel()
 }
 
@@ -440,11 +470,14 @@ const quickBack = (r, g, b) => {
 const doColorTable = () => {
   stopAnim()
   const BW = ctFrom.value === 'White'
-  if (!BW) {
-    drawGTable(ctR.value, ctG.value, ctB.value, ctLevel.value, false)
-  } else {
-    drawGTable(255 - ctR.value, 255 - ctG.value, 255 - ctB.value, ctLevel.value, true)
-  }
+  const r = ctR.value, g = ctG.value, b = ctB.value, level = ctLevel.value
+  paint(() => {
+    if (!BW) {
+      drawGTable(r, g, b, level, false)
+    } else {
+      drawGTable(255 - r, 255 - g, 255 - b, level, true)
+    }
+  })
   hidePanel()
 }
 
@@ -523,103 +556,73 @@ const buildColorWheel = () => {
   return crT
 }
 
-const doHorizontalLine = () => {
-  stopAnim()
+// Alternating stripes: LP1 pixels of color 1, then LP2 pixels of color 2.
+// VB2005 drew in twips (15 twips = 1 pixel), so its "i * 15" is pixel i here.
+const drawStripes = (vertical, LP1, LP2, c1, c2) => {
   const w = W(), h = H()
-  const LP1 = lineW1.value, LP2 = lineW2.value
-  const [s1r,s1g,s1b] = wordColor(line1Color.value)
-  const [s2r,s2g,s2b] = wordColor(line2Color.value)
-  let MTmp = 1, Mtmp2 = 5252
-  const rows = Math.floor(h / 15)
-  for (let i = 0; i <= rows; i++) {
-    if (MTmp <= LP1 && Mtmp2 === 5252) {
-      fillRect(0, i * 15, w, 15, s1r, s1g, s1b)
-      MTmp++
-      if (MTmp > LP1) { MTmp = 5252; Mtmp2 = 1 }
-    } else if (Mtmp2 <= LP2 && MTmp === 5252) {
-      fillRect(0, i * 15, w, 15, s2r, s2g, s2b)
-      Mtmp2++
-      if (Mtmp2 > LP2) { MTmp = 1; Mtmp2 = 5252 }
-    }
+  const end = vertical ? w : h
+  const stripe = (pos, size, c) => vertical
+    ? fillRect(pos, 0, size, h, ...c)
+    : fillRect(0, pos, w, size, ...c)
+  for (let pos = 0; pos < end; pos += LP1 + LP2) {
+    stripe(pos, LP1, c1)
+    stripe(pos + LP1, LP2, c2)
   }
-  hidePanel()
 }
 
-const doVerticalLine = () => {
+const doStripes = (vertical) => {
   stopAnim()
-  const w = W(), h = H()
   const LP1 = lineW1.value, LP2 = lineW2.value
-  const [s1r,s1g,s1b] = wordColor(line1Color.value)
-  const [s2r,s2g,s2b] = wordColor(line2Color.value)
-  let MTmp = 1, Mtmp2 = 5252
-  const cols = Math.floor(w / 15)
-  for (let i = 0; i <= cols; i++) {
-    if (MTmp <= LP1 && Mtmp2 === 5252) {
-      fillRect(i * 15, 0, 15, h, s1r, s1g, s1b)
-      MTmp++
-      if (MTmp > LP1) { MTmp = 5252; Mtmp2 = 1 }
-    } else if (Mtmp2 <= LP2 && MTmp === 5252) {
-      fillRect(i * 15, 0, 15, h, s2r, s2g, s2b)
-      Mtmp2++
-      if (Mtmp2 > LP2) { MTmp = 1; Mtmp2 = 5252 }
-    }
-  }
+  const c1 = wordColor(line1Color.value), c2 = wordColor(line2Color.value)
+  paint(() => drawStripes(vertical, LP1, LP2, c1, c2))
   hidePanel()
 }
+const doHorizontalLine = () => doStripes(false)
+const doVerticalLine = () => doStripes(true)
 
+// 1-pixel lines, one every (LP + 1) pixels
 const doCrossLine = () => {
   stopAnim()
-  const w = W(), h = H()
   const LP1 = lineW1.value, LP2 = lineW2.value
-  const [bgR,bgG,bgB] = wordColor(crossBack.value)
-  const [s1r,s1g,s1b] = wordColor(line1Color.value)
-  const [s2r,s2g,s2b] = wordColor(line2Color.value)
-  fillScreen(bgR, bgG, bgB)
-  // Horizontal lines every (LP1+1)*15 pixels — 1 pixel line
-  ctx.strokeStyle = `rgb(${s1r},${s1g},${s1b})`
-  ctx.lineWidth = 1
-  for (let i = 0; i <= Math.floor(h / 15); i++) {
-    if (i % (LP1 + 1) === 0) {
-      ctx.beginPath(); ctx.moveTo(0, i * 15); ctx.lineTo(w, i * 15); ctx.stroke()
-    }
-  }
-  // Vertical lines every (LP2+1)*15 pixels
-  ctx.strokeStyle = `rgb(${s2r},${s2g},${s2b})`
-  for (let i = 0; i <= Math.floor(w / 15); i++) {
-    if (i % (LP2 + 1) === 0) {
-      ctx.beginPath(); ctx.moveTo(i * 15, 0); ctx.lineTo(i * 15, h); ctx.stroke()
-    }
-  }
+  const bg = wordColor(crossBack.value)
+  const c1 = wordColor(line1Color.value), c2 = wordColor(line2Color.value)
+  paint(() => {
+    const w = W(), h = H()
+    fillScreen(...bg)
+    for (let y = 0; y < h; y += LP1 + 1) fillRect(0, y, w, 1, ...c1)
+    for (let x = 0; x < w; x += LP2 + 1) fillRect(x, 0, 1, h, ...c2)
+  })
   hidePanel()
 }
 
 const doColorWall = () => {
   stopAnim()
-  drawColorWallPattern()
+  paint(drawColorWallPattern)
   hidePanel()
 }
 
 const doCubeGrid = () => {
   stopAnim()
-  const w = W(), h = H()
   const WX = cubeX.value, WY = cubeY.value
-  const M4W = Math.floor(w / WX), M4H = Math.floor(h / WY)
-  for (let i = 1; i <= WX; i++) {
-    for (let j = 1; j <= WY; j++) {
-      const color = (i + j) % 2 === 0 ? [0,0,0] : [255,255,255]
-      fillRect((i-1)*M4W, (j-1)*M4H, M4W, M4H, ...color)
+  paint(() => {
+    const M4W = Math.floor(W() / WX), M4H = Math.floor(H() / WY)
+    for (let i = 1; i <= WX; i++) {
+      for (let j = 1; j <= WY; j++) {
+        const color = (i + j) % 2 === 0 ? [0,0,0] : [255,255,255]
+        fillRect((i-1)*M4W, (j-1)*M4H, M4W, M4H, ...color)
+      }
     }
-  }
+  })
   hidePanel()
 }
 
-const doLightStack = () => { stopAnim(); drawLevelStack(207, 255, 3, 'Black'); hidePanel() }
-const doMedStack   = () => { stopAnim(); drawLevelStack(110, 172, 2, 'White'); hidePanel() }
-const doLowStack   = () => { stopAnim(); drawLevelStack(72, 0, -6, 'White');   hidePanel() }
-const doDarkStack  = () => { stopAnim(); drawLevelStack(48, 0, -3, 'White');   hidePanel() }
+const doLightStack = () => { stopAnim(); paint(() => drawLevelStack(207, 255, 3, 'Black')); hidePanel() }
+const doMedStack   = () => { stopAnim(); paint(() => drawLevelStack(110, 172, 2, 'White')); hidePanel() }
+const doLowStack   = () => { stopAnim(); paint(() => drawLevelStack(72, 0, -6, 'White'));   hidePanel() }
+const doDarkStack  = () => { stopAnim(); paint(() => drawLevelStack(48, 0, -3, 'White'));   hidePanel() }
 
 const doUniformity = (ur, ug, ub, br, bg, bb) => {
-  stopAnim(); drawUniformity(ur,ug,ub,br,bg,bb); hidePanel()
+  stopAnim(); paint(() => drawUniformity(ur,ug,ub,br,bg,bb)); hidePanel()
 }
 
 // Gray Wave animation (Timer1, TimeSel=1)
@@ -628,11 +631,8 @@ const doGrayWave = () => {
   const interval = timerInterval.value
   const tick = () => {
     timeAdd++
-    if (timeAdd < 8) {
-      drawGTable(255, 255, 255, Math.pow(2, timeAdd), false)
-    } else {
-      drawGTable(255, 255, 255, Math.pow(2, 16 - timeAdd), false)
-    }
+    const level = Math.pow(2, timeAdd < 8 ? timeAdd : 16 - timeAdd)
+    paint(() => drawGTable(255, 255, 255, level, false))
     if (timeAdd >= 15) timeAdd = 0
     animHandle = setTimeout(tick, interval)
   }
@@ -645,11 +645,9 @@ const doInterval = () => {
   const interval = timerInterval.value
   const tick = () => {
     timeAdd++
-    if (timeAdd < 8) {
-      drawGTable(255, 255, 255, Math.pow(2, timeAdd), false)
-    } else {
-      drawGTable(255, 255, 255, Math.pow(2, 16 - timeAdd), true)
-    }
+    const level = Math.pow(2, timeAdd < 8 ? timeAdd : 16 - timeAdd)
+    const inverted = timeAdd >= 8
+    paint(() => drawGTable(255, 255, 255, level, inverted))
     if (timeAdd >= 15) timeAdd = 0
     animHandle = setTimeout(tick, interval)
   }
@@ -662,44 +660,48 @@ const doAnimCube = () => {
   const interval = timerInterval.value
   const tick = () => {
     timeAdd++
-    const w = W(), h = H()
-    const MaW = Math.floor(w / 5), MaH = Math.floor(h / 5)
-    fillScreen(255, 255, 255)
     const t = timeAdd
-    if (t >= 1 && t <= 5) {
-      fillRect((t-1)*MaW, 0, MaW, MaH, 0, 0, 0)
-    } else if (t >= 6 && t <= 9) {
-      fillRect(w-MaW, (t-5)*MaH, MaW, MaH, 0, 0, 0)
-    } else if (t >= 10 && t <= 13) {
-      fillRect((13-t)*MaW, h-MaH, MaW, MaH, 0, 0, 0)
-    } else if (t >= 14 && t <= 16) {
-      fillRect(0, (17-t)*MaH, MaW, MaH, 0, 0, 0)
-    }
+    paint(() => {
+      const w = W(), h = H()
+      const MaW = Math.floor(w / 5), MaH = Math.floor(h / 5)
+      fillScreen(255, 255, 255)
+      if (t >= 1 && t <= 5) {
+        fillRect((t-1)*MaW, 0, MaW, MaH, 0, 0, 0)
+      } else if (t >= 6 && t <= 9) {
+        fillRect(w-MaW, (t-5)*MaH, MaW, MaH, 0, 0, 0)
+      } else if (t >= 10 && t <= 13) {
+        fillRect((13-t)*MaW, h-MaH, MaW, MaH, 0, 0, 0)
+      } else if (t >= 14 && t <= 16) {
+        fillRect(0, (17-t)*MaH, MaW, MaH, 0, 0, 0)
+      }
+    })
     if (timeAdd >= 16) timeAdd = 0
     animHandle = setTimeout(tick, interval)
   }
   animHandle = setTimeout(tick, interval)
 }
 
-// Circle animation (Timer3): shrinking circle
+// Circle animation (Timer3): shrinking solid circle
 const doAnimCircle = () => {
   stopAnim(); timeAdd = 0; hidePanel()
   const interval = Math.min(500, timerInterval.value)
   const MCut = Math.floor(1000 / interval)
   const tick = () => {
     timeAdd++
-    const w = W(), h = H()
-    const HfW = w / 2, HfH = h / 2
-    const MaH = (HfH - h / 24) / MCut
-    fillScreen(255, 255, 255)
-    const radius = HfH - timeAdd * MaH
-    if (radius > 0) {
-      ctx.strokeStyle = 'rgb(0,0,0)'
-      ctx.lineWidth = 1
-      ctx.beginPath()
-      ctx.arc(HfW, HfH, radius, 0, Math.PI * 2)
-      ctx.stroke()
-    }
+    const step = timeAdd
+    paint(() => {
+      const w = W(), h = H()
+      const HfW = w / 2, HfH = h / 2
+      const MaH = (HfH - h / 24) / MCut
+      fillScreen(255, 255, 255)
+      const radius = HfH - step * MaH
+      if (radius > 0) {
+        ctx.fillStyle = 'rgb(0,0,0)'
+        ctx.beginPath()
+        ctx.arc(HfW, HfH, radius, 0, Math.PI * 2)
+        ctx.fill()
+      }
+    })
     if (timeAdd >= MCut) {
       timeAdd = 0
       // Pause 5 seconds then restart
@@ -717,7 +719,8 @@ const doFullBack = () => {
   const interval = timerInterval.value
   let isBlack = true
   const tick = () => {
-    fillScreen(isBlack ? 0 : 255, isBlack ? 0 : 255, isBlack ? 0 : 255)
+    const v = isBlack ? 0 : 255
+    paint(() => fillScreen(v, v, v))
     isBlack = !isBlack
     animHandle = setTimeout(tick, interval)
   }
@@ -730,15 +733,18 @@ const do3Bar = () => {
   const interval = timerInterval.value
   let phase = 1
   const tick = () => {
-    const w = W(), h = H()
-    const TfH = Math.floor(h / 3)
-    if (phase === 1) {
-      fillScreen(0, 0, 0)
-      fillRect(0, TfH, w, TfH, 255, 255, 255)
-    } else {
-      fillScreen(255, 255, 255)
-      fillRect(0, TfH, w, TfH, 0, 0, 0)
-    }
+    const current = phase
+    paint(() => {
+      const w = W(), h = H()
+      const TfH = Math.floor(h / 3)
+      if (current === 1) {
+        fillScreen(0, 0, 0)
+        fillRect(0, TfH, w, TfH, 255, 255, 255)
+      } else {
+        fillScreen(255, 255, 255)
+        fillRect(0, TfH, w, TfH, 0, 0, 0)
+      }
+    })
     phase = phase === 1 ? 2 : 1
     animHandle = setTimeout(tick, interval)
   }
@@ -748,79 +754,85 @@ const do3Bar = () => {
 // Text1: fills screen with repeating text, 8pt
 const doText1 = () => {
   stopAnim()
-  const w = W(), h = H()
   const CBK = textBK.value, CC = textFont.value
-  fillScreen(CBK, CBK, CBK)
-  ctx.fillStyle = `rgb(${CC},${CC},${CC})`
-  ctx.font = '11px "MS Sans Serif", monospace'
-  const charW = 6.5, lineH = 14
-  const charsPerLine = Math.ceil(w / charW)
-  const lines = Math.ceil(h / lineH)
   const srcText = t.value.text1Src
-  let line = ''
-  while (line.length < charsPerLine + srcText.length) line += srcText
-  for (let i = 0; i < lines; i++) {
-    ctx.fillText(line, 0, (i + 1) * lineH)
-  }
+  paint(() => {
+    const w = W(), h = H(), k = dpr()
+    fillScreen(CBK, CBK, CBK)
+    ctx.fillStyle = `rgb(${CC},${CC},${CC})`
+    ctx.font = `${11 * k}px "MS Sans Serif", monospace`
+    const charW = 6.5 * k, lineH = 14 * k
+    const charsPerLine = Math.ceil(w / charW)
+    const lines = Math.ceil(h / lineH)
+    let line = ''
+    while (line.length < charsPerLine + srcText.length) line += srcText
+    for (let i = 0; i < lines; i++) {
+      ctx.fillText(line, 0, (i + 1) * lineH)
+    }
+  })
   hidePanel()
 }
 
 // Text2: varying font sizes
 const doText2 = () => {
   stopAnim()
-  const w = W(), h = H()
   const CBK = textBK.value, CC = textFont.value
-  fillScreen(CBK, CBK, CBK)
-  ctx.fillStyle = `rgb(${CC},${CC},${CC})`
   const srcText = t.value.text2Src
-  const charsPerLine = Math.ceil(w / 7)
-  let line = ''
-  while (line.length < charsPerLine + srcText.length) line += srcText
-  let y = 0, rowIdx = 0
-  while (y < h) {
-    const sz = (rowIdx % 9) + 6 - 0.25 * (rowIdx % 9)
-    ctx.font = `${sz}px "MS Serif", serif`
-    const lh = Math.ceil(sz * 1.4)
-    ctx.fillText(`Size:${sz.toFixed(2)}  ` + line, 0, y + lh)
-    y += lh
-    if (rowIdx % 9 === 8) { ctx.font = '3px sans-serif'; ctx.fillText(' ', 0, y + 4); y += 4 }
-    rowIdx++
-  }
+  paint(() => {
+    const w = W(), h = H(), k = dpr()
+    fillScreen(CBK, CBK, CBK)
+    ctx.fillStyle = `rgb(${CC},${CC},${CC})`
+    const charsPerLine = Math.ceil(w / (7 * k))
+    let line = ''
+    while (line.length < charsPerLine + srcText.length) line += srcText
+    let y = 0, rowIdx = 0
+    while (y < h) {
+      const sz = (rowIdx % 9) + 6 - 0.25 * (rowIdx % 9)
+      ctx.font = `${sz * k}px "MS Serif", serif`
+      const lh = Math.ceil(sz * 1.4 * k)
+      ctx.fillText(`Size:${sz.toFixed(2)}  ` + line, 0, y + lh)
+      y += lh
+      if (rowIdx % 9 === 8) { y += 4 * k }
+      rowIdx++
+    }
+  })
   hidePanel()
 }
 
 // Text3: multi-paragraph colored text
 const doText3 = () => {
   stopAnim()
-  const w = W(), h = H()
   const CBK = textBK.value, CC = textFont.value
-  fillScreen(CBK, CBK, CBK)
   const scrText = t.value.text3Lines
-  const tmpCw = [
-    [0,0,0], [CC,0,0], [CC,CC,0], [0,CC,0],
-    [0,CC,CC], [0,0,CC], [CC,0,CC], [CC,CC,CC]
-  ]
-  const lineH = 16
-  const charsPerLine = Math.ceil(w / 8)
-  // Build repeated lines
-  const lines = []
-  for (let s = 0; s < 5; s++) {
-    let t = ''; while (t.length < charsPerLine + scrText[s].length) t += scrText[s]
-    lines.push(t)
-  }
-  ctx.font = '13px "MS Sans Serif", monospace'
-  let y = lineH, row = 0
-  while (y < h) {
-    const si = row % 5
-    const ci = row % 8
-    const [cr,cg,cb] = tmpCw[ci]
-    ctx.fillStyle = `rgb(${cr},${cg},${cb})`
-    // Rotate line string by 30 chars per row
-    const rotated = lines[si].substring(row * 30 % scrText[si].length) + lines[si]
-    ctx.fillText(rotated, 0, y)
-    y += lineH
-    row++
-  }
+  paint(() => {
+    const w = W(), h = H(), k = dpr()
+    fillScreen(CBK, CBK, CBK)
+    const tmpCw = [
+      [0,0,0], [CC,0,0], [CC,CC,0], [0,CC,0],
+      [0,CC,CC], [0,0,CC], [CC,0,CC], [CC,CC,CC]
+    ]
+    const lineH = 16 * k
+    const charsPerLine = Math.ceil(w / (8 * k))
+    // Build repeated lines
+    const lines = []
+    for (let s = 0; s < 5; s++) {
+      let t = ''; while (t.length < charsPerLine + scrText[s].length) t += scrText[s]
+      lines.push(t)
+    }
+    ctx.font = `${13 * k}px "MS Sans Serif", monospace`
+    let y = lineH, row = 0
+    while (y < h) {
+      const si = row % 5
+      const ci = row % 8
+      const [cr,cg,cb] = tmpCw[ci]
+      ctx.fillStyle = `rgb(${cr},${cg},${cb})`
+      // Rotate line string by 30 chars per row
+      const rotated = lines[si].substring(row * 30 % scrText[si].length) + lines[si]
+      ctx.fillText(rotated, 0, y)
+      y += lineH
+      row++
+    }
+  })
   hidePanel()
 }
 
@@ -838,7 +850,6 @@ const onRightClick = () => {
   stopAnim()
   showPanel.value = true
   label1Visible.value = true
-  label1Text.value = String(label1Text.value || '0')
 }
 
 const onLeftClick = () => {
@@ -854,23 +865,48 @@ const handleKey = (e) => {
 }
 
 // ── canvas init ───────────────────────────────────────────────────────────
-const initCanvas = () => {
-  if (!canvas.value) return
-  canvas.value.width = window.innerWidth
-  canvas.value.height = window.innerHeight
-  ctx = canvas.value.getContext('2d')
-  fillScreen(128, 128, 128)  // VB default: gray BackColor
+const resizeCanvas = (width, height) => {
+  const el = canvas.value
+  if (!el || (el.width === width && el.height === height)) return
+  el.width = width
+  el.height = height
+  lastDraw?.()
+}
+
+const fitCanvas = () => resizeCanvas(
+  Math.round(window.innerWidth * dpr()),
+  Math.round(window.innerHeight * dpr())
+)
+
+// Exact physical size where supported; rounding innerWidth * dpr can be 1px off
+// at fractional scaling, which would blur 1-pixel lines.
+let resizeObserver = null
+const watchCanvasSize = () => {
+  try {
+    resizeObserver = new ResizeObserver(([entry]) => {
+      const { inlineSize, blockSize } = entry.devicePixelContentBoxSize[0]
+      resizeCanvas(inlineSize, blockSize)
+    })
+    resizeObserver.observe(canvas.value, { box: 'device-pixel-content-box' })
+  } catch {
+    // WebKit has no device-pixel-content-box
+    resizeObserver = null
+    window.addEventListener('resize', fitCanvas)
+  }
 }
 
 onMounted(() => {
-  initCanvas()
-  window.addEventListener('resize', initCanvas)
+  ctx = canvas.value.getContext('2d')
+  fitCanvas()
+  paint(() => fillScreen(128, 128, 128))  // VB default: gray BackColor
+  watchCanvasSize()
   window.addEventListener('keydown', handleKey)
 })
 
 onUnmounted(() => {
   stopAnim()
-  window.removeEventListener('resize', initCanvas)
+  resizeObserver?.disconnect()
+  window.removeEventListener('resize', fitCanvas)
   window.removeEventListener('keydown', handleKey)
 })
 </script>
@@ -925,7 +961,7 @@ onUnmounted(() => {
   padding: 0 4px;
   font-size: 13px;
   cursor: pointer;
-  min-width: 20px;
+  white-space: nowrap;
 }
 
 .row {

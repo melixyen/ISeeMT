@@ -89,55 +89,18 @@ pub fn get_monitors() -> Result<Vec<MonitorInfo>, String> {
     }])
 }
 
-#[cfg(target_os = "windows")]
-pub fn position_window_on_monitor(
-    window: &tauri::Window,
-    _monitor_id: usize,
+/// 以實體像素把視窗移到指定螢幕，進入全螢幕後顯示。
+/// 全螢幕會套用在視窗當下所在的螢幕，所以必須先定位。
+pub fn show_window_on_monitor(
+    window: &tauri::WebviewWindow,
     x: i32,
     y: i32,
     width: u32,
     height: u32,
-) -> Result<(), String> {
-    use tauri::PhysicalPosition;
-    use tauri::PhysicalSize;
-
-    // 設置視窗位置和大小
-    window
-        .set_position(PhysicalPosition::new(x, y))
-        .map_err(|e| e.to_string())?;
-
-    window
-        .set_size(PhysicalSize::new(width, height))
-        .map_err(|e| e.to_string())?;
-
-    // 設置為全螢幕
-    window.set_fullscreen(true).map_err(|e| e.to_string())?;
-
-    Ok(())
+) -> tauri::Result<()> {
+    window.set_position(tauri::PhysicalPosition::new(x, y))?;
+    window.set_size(tauri::PhysicalSize::new(width, height))?;
+    window.set_fullscreen(true)?;
+    window.show()?;
+    window.set_focus()
 }
-
-#[cfg(not(target_os = "windows"))]
-pub fn position_window_on_monitor(
-    window: &tauri::Window,
-    _monitor_id: usize,
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-) -> Result<(), String> {
-    use tauri::PhysicalPosition;
-    use tauri::PhysicalSize;
-
-    window
-        .set_position(PhysicalPosition::new(x, y))
-        .map_err(|e| e.to_string())?;
-
-    window
-        .set_size(PhysicalSize::new(width, height))
-        .map_err(|e| e.to_string())?;
-
-    window.set_fullscreen(true).map_err(|e| e.to_string())?;
-
-    Ok(())
-}
-

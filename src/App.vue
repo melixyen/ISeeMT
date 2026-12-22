@@ -1,36 +1,34 @@
 <template>
   <div class="app">
-    <div v-if="isTestWindow && testMonitor" style="width:100vw;height:100vh">
+    <div v-if="isTestWindow" style="width:100vw;height:100vh">
       <TestPatternDisplay :monitor="testMonitor" :lang="lang" />
     </div>
-    <div v-else-if="!isTestWindow" class="selector-wrapper">
-      <MonitorSelector :lang="lang" @changeLang="lang = $event" />
+    <div v-else class="selector-wrapper">
+      <MonitorSelector :lang="lang" @changeLang="setLang" />
     </div>
   </div>
 </template>
 
 <script setup>
 import { ref, onMounted } from 'vue'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { invoke } from '@tauri-apps/api/core'
 import MonitorSelector from './components/MonitorSelector.vue'
 import TestPatternDisplay from './components/TestPatternDisplay.vue'
+import { useLang } from './composables/useLang.js'
 
-const lang = ref('en')
-const isTestWindow = ref(false)
+const { lang, setLang } = useLang()
+
+// Decided synchronously so a test window never renders the selector first
+const isTestWindow = !!window.__TAURI_INTERNALS__ && getCurrentWindow().label.startsWith('test-')
 const testMonitor = ref(null)
 
 onMounted(async () => {
-  if (typeof window !== 'undefined' && window.__TAURI_INTERNALS__) {
-    try {
-      const { getCurrentWindow } = await import('@tauri-apps/api/window')
-      const { invoke } = await import('@tauri-apps/api/core')
-      const win = getCurrentWindow()
-      if (win.label.startsWith('test-')) {
-        isTestWindow.value = true
-        testMonitor.value = await invoke('get_my_monitor_data')
-      }
-    } catch (e) {
-      console.error(e)
-    }
+  if (!isTestWindow) return
+  try {
+    testMonitor.value = await invoke('get_my_monitor_data')
+  } catch (e) {
+    console.error(e)
   }
 })
 </script>

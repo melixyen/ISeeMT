@@ -50,6 +50,7 @@ ISeeMT/
 │   │   ├── TestPatternDisplay.vue  # 測試視窗：所有圖案與控制面板（仿 VB FrmV1，約 1000 行）
 │   │   └── TestPatterns.vue        # 不依賴 Tauri 的簡化版圖案元件（目前 App 未使用）
 │   ├── composables/useI18n.js      # 極簡 i18n：回傳 computed 的字典
+│   ├── composables/useLang.js      # 目前語言，以 localStorage 在視窗間共用
 │   └── locales/{en,zh}.json        # 英文 / 繁中字串
 ├── src-tauri/                # Tauri / Rust 後端
 │   ├── Cargo.toml            # 套件名 iseemt；windows crate 僅在 cfg(windows) 引入
@@ -97,9 +98,9 @@ npm run tauri:build    # 建置桌面程式，產物：src-tauri/target/release/
 ### 5.2 測試視窗
 
 1. 點選螢幕按鈕 → `invoke('open_test_window', { monitorId, x, y, width, height })`。
-2. Rust 端把該螢幕資訊存進 `WindowMonitors` 狀態（key 為視窗 label `test-{id}`），若同 label 視窗已存在先關閉，再用 `WebviewWindowBuilder` 建立無邊框、全螢幕的新視窗，載入同一個 `index.html`。
+2. Rust 端把該螢幕資訊存進 `WindowMonitors` 狀態（key 為視窗 label `test-{id}`），若同 label 視窗已存在則直接切換過去；否則用 `WebviewWindowBuilder` 建立隱藏的無邊框視窗，以實體像素定位、進入全螢幕後顯示，載入同一個 `index.html`。
 3. 新視窗的 `App.vue` 發現 label 以 `test-` 開頭 → `invoke('get_my_monitor_data')` 取回自己的螢幕資訊 → 顯示 `TestPatternDisplay`。
-4. `TestPatternDisplay.vue` 以 `window.innerWidth/innerHeight` 建立 canvas，所有圖案都在 JS 層繪製。按 `Esc` 呼叫 `invoke('close_window')` 關閉視窗。
+4. `TestPatternDisplay.vue` 以實體像素尺寸建立 canvas（繪圖單位為實體像素，文字大小需乘上 `dpr()`），所有圖案都在 JS 層繪製，且須透過 `paint()` 繪製才能在視窗尺寸改變時重畫。按 `Esc` 呼叫 `invoke('close_window')` 關閉視窗。
 
 ### 5.3 Tauri Commands 一覽（`src-tauri/src/main.rs`）
 
@@ -111,7 +112,7 @@ npm run tauri:build    # 建置桌面程式，產物：src-tauri/target/release/
 | `close_window` | — | 關閉呼叫者視窗 |
 | `close_app` | — | 結束整個程式 |
 
-> 注意：`DEVELOPMENT.md` / `PROJECT_SUMMARY.md` 提到的 `position_window_on_monitor_command` **目前並未註冊**；`monitor.rs` 中的 `position_window_on_monitor()` 也沒有被呼叫，屬於殘留程式碼。
+> 注意：`DEVELOPMENT.md` / `PROJECT_SUMMARY.md` 提到的 `position_window_on_monitor_command` **目前並未註冊**。
 
 ### 5.4 前端對 Tauri 的依賴方式
 
@@ -124,11 +125,11 @@ npm run tauri:build    # 建置桌面程式，產物：src-tauri/target/release/
 1. **不要破壞 Windows 版**：任何跨平台改動都必須保持 `npm run tauri:build` 在 Windows 上產出行為一致的 `ISeeMT.exe`。Windows 專用程式碼一律放在 `#[cfg(target_os = "windows")]` 或 `[target.'cfg(windows)'.dependencies]` 之下。
 2. **Command 名稱與參數視為公開介面**：前端依賴 `get_monitors_command` 等名稱與 camelCase 參數（Tauri 會自動把 Rust 的 snake_case 參數對應成 camelCase）。`MonitorInfo` 新增欄位請加 `#[serde(default)]`，不要改名或刪除既有欄位。
 3. **繪圖邏輯放在 JS**：專案原則是「系統 API 在 Rust，繪製與渲染在 JS」。新增測試圖案時修改 `TestPatternDisplay.vue`；若希望獨立網頁版也有，需同步修改 `standalone/patterns.js`（目前兩份程式碼重複）。
-4. **多語系**：新增 UI 文字時同時更新 `src/locales/en.json` 與 `zh.json`，透過 `useI18n(langRef)` 取用。
+4. **多語系**：目前語言由 `useLang()` 存在 `localStorage`，各視窗藉此同步。新增 UI 文字時同時更新 `src/locales/en.json` 與 `zh.json`，透過 `useI18n(langRef)` 取用。
 5. **`raw_vb2005/` 唯讀**：該目錄是行為對照來源，`.frm/.bas/.cls` 為 Big5 編碼，閱讀時可用 `iconv -f big5 -t utf-8`。
 6. **已知問題（改動前請留意）**
-   - Win32 回傳的是**實體像素**座標，但 `WebviewWindowBuilder::position/inner_size` 吃的是**邏輯像素**，在 Windows 縮放比例非 100% 的多螢幕環境可能定位偏移。
-   - Canvas 尺寸用 `window.innerWidth`（CSS 像素）而非乘上 `devicePixelRatio`，在高 DPI 螢幕上 1px 線條測試不是真正的 1 個實體像素。
+   - Win32 回傳的是**實體像素**座標，`WebviewWindowBuilder::position/inner_size` 吃的是**邏輯像素**，因此測試視窗須透過 `monitor::show_window_on_monitor()` 定位，不要改回在 Builder 上設定座標。
+   - `standalone/` 的 canvas 仍使用 CSS 像素，線條測試也仍是 15px 寬，與 Vue 版不同。
    - `vite.config.js` 使用 Tauri v1 的環境變數名 `TAURI_DEBUG`，Tauri v2 應為 `TAURI_ENV_DEBUG`。
    - `tauri-plugin-shell` 已初始化但前端未使用。
    - 專案沒有自動化測試，驗證以 `DEVELOPMENT.md` 的手動測試清單為準。
