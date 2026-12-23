@@ -41,7 +41,8 @@ ISeeMT/
 ├── INSTALL.md / QUICKSTART.md / PROJECT_SUMMARY.md
 ├── index.html                # Vite 入口 HTML
 ├── package.json              # npm scripts 與前端依賴
-├── vite.config.js            # Vite 設定（port 1420、envPrefix TAURI_）
+├── vite.config.js            # Vite 設定（port 1420、envPrefix TAURI_），桌面版專用
+├── vite.config.web.js        # 網頁版的 Vite 設定，輸出單一檔案 dist-web/index.html
 ├── src/                      # Vue 3 前端
 │   ├── main.js               # 掛載 App
 │   ├── App.vue               # 依視窗 label 決定顯示「選擇器」或「測試圖案」
@@ -52,6 +53,11 @@ ISeeMT/
 │   ├── composables/useI18n.js      # 極簡 i18n：回傳 computed 的字典
 │   ├── composables/useLang.js      # 目前語言，以 localStorage 在視窗間共用
 │   └── locales/{en,zh}.json        # 英文 / 繁中字串
+├── web/                      # 網頁版專用程式，直接引用 src/ 的元件，桌面版不會打包到
+│   ├── WebApp.vue            # 選擇器 / 測試畫面切換、螢幕偵測提示
+│   ├── backend.js            # 以瀏覽器 API 實作 Rust 的 commands
+│   ├── screens.js            # 瀏覽器的 CSS 像素螢幕座標 → 實體像素
+│   └── messages.js           # 網頁版專用字串
 ├── src-tauri/                # Tauri / Rust 後端
 │   ├── Cargo.toml            # 套件名 iseemt；windows crate 僅在 cfg(windows) 引入
 │   ├── tauri.conf.json       # productName/mainBinaryName = ISeeMT，bundle.active = false
@@ -77,6 +83,8 @@ npm install            # 安裝前端依賴（package-lock.json 被 .gitignore �
 npm run dev            # 只跑前端（瀏覽器開 http://localhost:1420，Tauri API 不可用時走 fallback）
 npm run tauri:dev      # 前端 + Tauri 桌面視窗（需 Rust）
 npm run build          # 只建置前端到 dist/
+npm run dev:web        # 開發網頁版
+npm run build:web      # 建置網頁版到 dist-web/index.html（單一檔案，雙擊即可執行）
 npm run tauri:build    # 建置桌面程式，產物：src-tauri/target/release/ISeeMT(.exe)
 ```
 
@@ -117,6 +125,8 @@ npm run tauri:build    # 建置桌面程式，產物：src-tauri/target/release/
 ### 5.4 前端對 Tauri 的依賴方式
 
 `MonitorSelector.vue` 與 `TestPatternDisplay.vue` 各自複製了一份 `invoke` 包裝：偵測到 `__TAURI_INTERNALS__` 才動態 `import('@tauri-apps/api/core')`，否則回傳假資料或 `null`。因此 `npm run dev` 在一般瀏覽器中也能開啟畫面。這份包裝是日後抽離成「平台介面層」的起點（見 `todo/os.md`）。
+
+網頁版由 `vite.config.web.js` 把 `@tauri-apps/api/core` 指向 `web/backend.js`，元件因此不需修改。元件新增 command 時，`web/backend.js` 也要補上對應實作。
 
 ---
 

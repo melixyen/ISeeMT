@@ -5,6 +5,10 @@
 
 ---
 
+> **進度**：單檔網頁版已完成（`npm run build:web` → `dist-web/index.html`），包含全螢幕、多螢幕選擇與不支援時的降級。
+> 實作放在獨立的 `web/` 與 `vite.config.web.js`，以 alias 替換 `@tauri-apps/api/core`，沒有使用本文件第 4、7 節的 `src/platform/` 與 `vite-plugin-singlefile`，以免更動桌面版。
+> 尚未進行：防止休眠、多螢幕同時測試、觸控操作、PWA、部署、取代 `standalone/`。
+
 ## 1. 目標與範圍
 
 - 以 `npm run build:web` 產出**純靜態網頁**（HTML + JS + CSS），可：

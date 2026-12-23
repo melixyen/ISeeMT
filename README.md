@@ -94,6 +94,14 @@ npm run tauri:build
 - Windows: `src-tauri\target\release\ISeeMT.exe`
 - 安裝包位於 `src-tauri\target\release\bundle\`
 
+### 建置網頁版
+```bash
+npm run build:web
+```
+
+產生單一檔案 `dist-web/index.html`，雙擊即可用瀏覽器執行，圖案與桌面版相同，不需要 Rust。
+Chrome / Edge 可以直接選擇要測試的螢幕（需允許視窗管理權限）；其他瀏覽器請先把視窗拖到要測試的螢幕。
+
 ### 使用獨立版本
 直接開啟 `standalone/index.html` 即可在瀏覽器中使用測試圖案功能（不需要安裝）。
 
